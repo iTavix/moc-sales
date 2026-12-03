@@ -343,7 +343,9 @@ table.orders tr.tot td{font-weight:700}
 const MOC_INFO = {
   'MOC-231155': { short: 'PP Apartment', full: 'PP Apartment' },
   'MOC-272041': { short: 'Steam Train', full: '60511 Vintage Steam Train Winter Edition' },
+  'MOC-285209': { short: 'Winter Town Hall', full: 'Winter Town Hall' },
 };
+// le MOC nuove prendono il nome letto da Rebrickable a ogni aggiornamento (data.js → names)
 const REQUIRED = ['order_number','moc__set_num','purchased','currency__code','cost','commission',
   'is_commission_paid','is_refunded','invoice','buyer_country','spot','referrer'];
 const SPOT_LABELS = {
@@ -368,7 +370,8 @@ const color = i => `var(--c${i % 6})`;
 const addDays = (d, n) => { const t = new Date(d + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0,10); };
 const monthEnd = k => { const [y,m] = k.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0,10); };
 const prevMonth = k => { let [y,m] = k.split('-').map(Number); if (--m < 1){ m = 12; y--; } return `${y}-${String(m).padStart(2,'0')}`; };
-const mocName = id => (MOC_INFO[id] && MOC_INFO[id].short) || id;
+const mocName = id => (MOC_INFO[id] && MOC_INFO[id].short)
+  || (window.MOC_SALES && window.MOC_SALES.names && window.MOC_SALES.names[id]) || id;
 const dot = i => `<span class="proj-dot" style="background:${color(i)}"></span>`;
 
 /* ---------- CSV ---------- */
