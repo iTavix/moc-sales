@@ -908,10 +908,10 @@ function toast(msg, type){
 }
 
 /* ---------- Aggiornamento manuale ----------
-   Il tasto manda "aggiorna" su un canale ntfy.sh che il Mac ascolta: il Mac legge le
+   Il tasto manda "aggiorna" al relay su Cloudflare che il Mac ascolta: il Mac legge le
    vendite con Safari (in background) e pubblica data.js; qui si carica il file nuovo.
    Sul canale passano solo messaggi di stato, mai dati di vendita. */
-const NTFY = 'https://ntfy.sh/itavix-mocsales-4aebbcc93d076649';
+const RELAY = 'https://moc-sales-relay.itavix.workers.dev/94fc3474b9a2325d335c';   // Worker Cloudflare, sorgente in _worker/worker.js
 let refreshing = false;
 function refreshMsg(t){ $('#sync-msg-text').textContent = t; $('#sync-msg').classList.add('on'); }
 function refreshDone(t, err){
@@ -950,23 +950,42 @@ $('#btnRefresh').addEventListener('click', async () => {
   refreshing = true; const b = $('#btnRefresh'); b.disabled = true; b.classList.add('busy');
   const before = window.MOC_SALES && window.MOC_SALES.updated;
   refreshMsg('Chiedo al Mac di aggiornare…');
-  let started = false;
-  const es = new EventSource(NTFY + '-stato/sse');
-  const timer = setTimeout(() => { if (!started){ es.close(); refreshDone('Il Mac non risponde: è spento o in stop. Riprova quando è acceso.', true); } }, 30000);
-  es.onmessage = ev => {
-    let msg = ''; try { msg = JSON.parse(ev.data).message || ''; } catch(e){ return; }
-    if (msg === 'inizio'){ started = true; refreshMsg('Il Mac sta leggendo le vendite su Rebrickable…'); }
-    else if (msg === 'attendi'){ started = true; es.close(); clearTimeout(timer); refreshDone('Aggiornamento appena fatto: riprova tra un paio di minuti.'); }
-    else if (msg.startsWith('ok')){
-      started = true; es.close(); clearTimeout(timer);
-      const sha = (msg.match(/\b[0-9a-f]{40}\b/) || [])[0];
-      sha ? loadFromCommit(sha, before) : waitForData(before);
+  let started = false, finito = false;
+  const ctl = new AbortController();
+  const chiudi = (t, err) => { finito = true; clearTimeout(timer); ctl.abort(); if (t) refreshDone(t, err); };
+  const timer = setTimeout(() => { if (!started) chiudi('Il Mac non risponde: è spento o in stop. Riprova quando è acceso.', true); }, 30000);
+  // 1) il comando va al relay, che risponde con l'id dell'ultimo stato già visto
+  let dopo = 0;
+  try {
+    const r = await fetch(RELAY + '/cmd', { method: 'POST', body: 'aggiorna', signal: ctl.signal });
+    if (!r.ok) throw 0;
+    dopo = (await r.json()).stato || 0;
+  } catch(e){ if (!finito) chiudi('Impossibile contattare il Mac (connessione assente?).', true); return; }
+  // 2) si aspettano le risposte del Mac (richieste che restano aperte finché non c'è una novità)
+  const limite = Date.now() + 180000; let errori = 0;
+  while (!finito && Date.now() < limite){
+    let m = null;
+    try {
+      const r = await fetch(`${RELAY}/stato?after=${dopo}&wait=20`, { cache: 'no-store', signal: ctl.signal });
+      if (r.status === 200) m = await r.json(); else if (r.status !== 204) throw 0;
+      errori = 0;
+    } catch(e){
+      if (finito) return;
+      if (++errori > 5) break;
+      await new Promise(ok => setTimeout(ok, 2000)); continue;
     }
-    else if (msg.startsWith('errore')){ started = true; es.close(); clearTimeout(timer); refreshDone('Non aggiornato: ' + msg.replace(/^errore\s*/, ''), true); }
-  };
-  let sent = false;
-  es.onopen = () => !sent && (sent = true) && fetch(NTFY, { method: 'POST', body: 'aggiorna' })
-    .catch(() => { es.close(); clearTimeout(timer); refreshDone('Impossibile contattare il Mac (connessione assente?).', true); });
+    if (!m) continue;
+    dopo = m.id; const msg = m.msg || '';
+    if (msg === 'inizio'){ started = true; refreshMsg('Il Mac sta leggendo le vendite su Rebrickable…'); }
+    else if (msg === 'attendi'){ started = true; return chiudi('Aggiornamento appena fatto: riprova tra un paio di minuti.'); }
+    else if (msg.startsWith('ok')){
+      started = true; chiudi();
+      const sha = (msg.match(/\b[0-9a-f]{40}\b/) || [])[0];
+      return sha ? loadFromCommit(sha, before) : waitForData(before);
+    }
+    else if (msg.startsWith('errore')){ started = true; return chiudi('Non aggiornato: ' + msg.replace(/^errore\s*/, ''), true); }
+  }
+  if (!finito) chiudi('Il Mac non ha risposto in tempo: riprova tra poco.', true);
 });
 
 /* ---------- Tema chiaro/scuro ---------- */
