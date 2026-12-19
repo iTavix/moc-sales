@@ -209,7 +209,7 @@ table.orders tr.tot td{font-weight:700}
 
   <!-- HEADER: logo, titolo, tasti -->
   <div class="header-box">
-    <div class="header-left" id="home" title="Torna agli ultimi 30 giorni">
+    <div class="header-left" id="home" title="Torna al mese corrente">
       <img src="logo.png" alt="iTavix" class="dash-logo" onerror="this.remove()">
       <h1>Vendite MOC</h1>
     </div>
@@ -250,7 +250,7 @@ table.orders tr.tot td{font-weight:700}
 
       <!-- RIEPILOGO DEL PERIODO -->
       <div class="card">
-        <h2 id="card-title">Ultimi 30 giorni</h2>
+        <h2 id="card-title">Mese corrente</h2>
         <div class="card-sub" id="card-range"></div>
         <div class="metric-title">Totale netto</div>
         <div style="margin-bottom:20px"><span class="metric-value green" id="tot-net">€ 0,00</span><span id="net-delta"></span></div>
@@ -353,7 +353,7 @@ const SPOT_LABELS = {
   setalts_mods:'Alternative del set', likedmocs_user:'MOC piaciute', hottest:'Più popolari',
   newest:'Più recenti', designer_mocs:'Altre MOC del designer', '':'diretto / n.d.'
 };
-const DEFAULT_PERIOD = '30';
+const defaultPeriod = D => 'M' + D.curMonth;   // all'apertura: il mese in corso
 
 /* ---------- Formattazione ---------- */
 const eur = new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR'});
@@ -500,7 +500,7 @@ function periodStats(D, rows){
 }
 
 /* ---------- Stato interfaccia ---------- */
-let state = null, period = DEFAULT_PERIOD, P = null, S = null, tableLimit = 25;
+let state = null, period = null, P = null, S = null, tableLimit = 25;
 const modes = { trend: 'eur', daily: 'eur', country: 'eur' };
 const $ = s => document.querySelector(s);
 
@@ -609,12 +609,14 @@ function deltaPill(now, before, label){
 function buildChips(D){
   const box = $('#period-chips');
   const years = [...new Set(D.months.map(m => m.key.slice(0,4)))];
-  const withSales = D.months.filter(m => D.mocs.some(k => m.by[k.id].orders)).map(m => m.key).reverse();
-  const chips = [['30', 'Ultimi 30 gg', 'hi'], ['ALL', 'Storico', '']]
+  const withSales = D.months.filter(m => m.key !== D.curMonth && D.mocs.some(k => m.by[k.id].orders)).map(m => m.key).reverse();
+  const mLabel = k => fmtMonth(k).replace(/^./, c => c.toUpperCase());
+  // il mese in corso è sempre il primo chip, anche senza vendite
+  const chips = [['M' + D.curMonth, mLabel(D.curMonth), 'hi'], ['30', 'Ultimi 30 gg', ''], ['ALL', 'Storico', '']]
     .concat(years.length > 1 ? years.slice().reverse().map(y => ['Y' + y, y, 'year']) : [])
-    .concat(withSales.map(k => ['M' + k, fmtMonth(k).replace(/^./, c => c.toUpperCase()), '']));
+    .concat(withSales.map(k => ['M' + k, mLabel(k), '']));
   box.innerHTML = chips.map(([v,t,c]) => `<button type="button" class="chip ${c}" data-v="${v}">${esc(t)}</button>`).join('');
-  if (!chips.some(c => c[0] === period)) period = DEFAULT_PERIOD;
+  if (!chips.some(c => c[0] === period)) period = defaultPeriod(D);
 }
 function syncChips(){
   document.querySelectorAll('#period-chips .chip').forEach(c => {
@@ -628,7 +630,7 @@ $('#period-chips').addEventListener('click', e => {
 });
 $('#home').addEventListener('click', () => {
   if (!state) return;
-  period = DEFAULT_PERIOD; tableLimit = 25; render(); scrollTo({ top: 0, behavior: 'smooth' });
+  period = defaultPeriod(state); tableLimit = 25; render(); scrollTo({ top: 0, behavior: 'smooth' });
 });
 document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
   modes[b.dataset.k] = b.dataset.v;
@@ -839,6 +841,9 @@ function load(records, src, endDate){
   if (D.empty){ showError('Nessuna vendita valida nel file.'); return; }
   const today = new Date().toISOString().slice(0,10);
   D.end = [endDate || today, D.lastAll].sort().pop();
+  // mese in corso (data locale), mai precedente all'ultima vendita
+  const now = new Date();
+  D.curMonth = [`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`, D.lastAll.slice(0,7)].sort().pop();
   state = D; source = src;
   $('#empty').style.display = 'none'; $('#dash').style.display = 'block';
   $('#moc-filter').innerHTML = '<option value="ALL">Tutte le MOC</option>' + D.mocs.map(m => `<option value="${esc(m.id)}">${esc(mocName(m.id))}</option>`).join('');
