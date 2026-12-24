@@ -345,7 +345,8 @@ const MOC_INFO = {
   'MOC-272041': { short: 'Steam Train', full: '60511 Vintage Steam Train Winter Edition' },
   'MOC-285209': { short: 'Winter Town Hall', full: 'Winter Town Hall' },
 };
-// le MOC nuove prendono il nome letto da Rebrickable a ogni aggiornamento (data.js → names)
+// le MOC a pagamento nuove si aggiungono da sole a ogni aggiornamento, anche senza vendite
+// (data.js → premium), col nome letto da Rebrickable (data.js → names)
 const REQUIRED = ['order_number','moc__set_num','purchased','currency__code','cost','commission',
   'is_commission_paid','is_refunded','invoice','buyer_country','spot','referrer'];
 const SPOT_LABELS = {
@@ -402,7 +403,7 @@ function toRecords(header, body){
 }
 
 /* ---------- Calcoli (specifica) ---------- */
-function compute(all){
+function compute(all, premium = []){
   all.forEach(r => {
     r.date = r.purchased.slice(0,10);
     r.c = parseFloat(r.cost) || 0;
@@ -420,7 +421,7 @@ function compute(all){
 
   const lastAll = rows[rows.length-1].date;
   const cut30 = addDays(lastAll, -30);
-  const ids = [...new Set(rows.map(r => r.moc__set_num))];
+  const ids = [...new Set([...rows.map(r => r.moc__set_num), ...premium])];
   const mocs = ids.map(id => {
     const rs = rows.filter(r => r.moc__set_num === id);
     const sum = (a, f) => a.reduce((s,r) => s + f(r), 0);
@@ -430,17 +431,19 @@ function compute(all){
       gross: sum(rs, r => r.c),
       net: sum(rs, r => r.net),
       due: sum(rs.filter(r => r.is_commission_paid !== 'True'), r => r.k),
-      price: rs[0].c,
-      commissionPct: rs[0].c ? rs[0].k / rs[0].c : 0,
-      first: rs[0].date, last: rs[rs.length-1].date,
+      price: rs.length ? rs[0].c : null,
+      commissionPct: rs.length && rs[0].c ? rs[0].k / rs[0].c : 0,
+      first: rs.length ? rs[0].date : null, last: rs.length ? rs[rs.length-1].date : null,
       orders30: rs.filter(r => r.date > cut30).length,
     };
   });
-  mocs.sort((a,b) => a.first < b.first ? -1 : 1);       // colore fisso: ordine di lancio
+  // colore fisso: ordine di lancio; quelle senza vendite in fondo, per numero di MOC
+  const num = m => +m.id.replace(/\D/g, '');
+  mocs.sort((a,b) => (a.first || '9999').localeCompare(b.first || '9999') || num(a) - num(b));
   mocs.forEach((m,i) => m.ci = i);
   const ci = Object.fromEntries(mocs.map(m => [m.id, m.ci]));
 
-  const commonStart = mocs.reduce((d,m) => m.first > d ? m.first : d, mocs[0].first);
+  const commonStart = mocs.reduce((d,m) => m.first && m.first > d ? m.first : d, mocs[0].first);
   mocs.forEach(m => {
     const rc = m.rows.filter(r => r.date >= commonStart);
     m.ordersCommon = rc.length;
@@ -553,7 +556,7 @@ function render(){
     const m = b.m, info = MOC_INFO[m.id];
     return `<div class="card">
       <h2 style="margin-bottom:4px">${dot(m.ci)}Dettaglio ${esc(mocName(m.id))}</h2>
-      <div class="card-sub" style="margin:0 0 18px">${esc(m.id)}${info && info.full !== info.short ? ' · ' + esc(info.full) : ''} · ${eur.format(m.price)} · commissione ${Math.round(m.commissionPct*1000)/10}%</div>
+      <div class="card-sub" style="margin:0 0 18px">${esc(m.id)}${info && info.full !== info.short ? ' · ' + esc(info.full) : ''} · ${m.orders ? `${eur.format(m.price)} · commissione ${Math.round(m.commissionPct*1000)/10}%` : 'in vendita, ancora nessuna vendita'}</div>
       <div class="grid-2">
         <div><div class="metric-title">Vendite</div><div class="metric-value small">${b.orders}</div></div>
         <div><div class="metric-title">Netto</div><div class="metric-value small green">${eur.format(b.net)}</div></div>
@@ -582,7 +585,7 @@ function render(){
     : '<tbody><tr><td class="muted">Nessuna vendita nel periodo.</td></tr></tbody>';
 
   // riepilogo testuale (sempre su tutto lo storico)
-  const { mocs, tot } = D;
+  const tot = D.tot, mocs = D.mocs.filter(m => m.orders);
   let h = `In totale <b>${tot.orders}</b> vendite per <b>${eur.format(tot.net)}</b> netti.`;
   if (mocs.length > 1){
     const newest = mocs.reduce((a,m) => m.first > a.first ? m : a, mocs[0]);
@@ -812,7 +815,7 @@ function drawCumul(){
     .text(d => `${MONTHS[d.getUTCMonth()]} ${String(d.getUTCFullYear()).slice(2)}`);
   const line = d3.line().x(p => x(parse(p.date))).y(p => y(p.net)).curve(d3.curveLinear);
   const labels = [];
-  D.mocs.forEach(m => {
+  D.mocs.filter(m => m.orders).forEach(m => {
     const pts = [{ date: m.first, net: 0 }, ...m.cumul, { date: D.end, net: m.net }];
     c.svg.append('path').attr('d', line(pts)).attr('fill','none').style('stroke', color(m.ci)).attr('stroke-width', 2.5).attr('stroke-linejoin','round');
     c.svg.append('circle').attr('cx', x(parse(D.end))).attr('cy', y(m.net)).attr('r', 3.5).style('fill', color(m.ci));
@@ -837,7 +840,7 @@ function drawCumul(){
 /* ---------- Caricamento ---------- */
 let source = { kind: 'published', text: '' };
 function load(records, src, endDate){
-  const D = compute(records);
+  const D = compute(records, (window.MOC_SALES && window.MOC_SALES.premium) || []);
   if (D.empty){ showError('Nessuna vendita valida nel file.'); return; }
   const today = new Date().toISOString().slice(0,10);
   D.end = [endDate || today, D.lastAll].sort().pop();
